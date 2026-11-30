@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, useImpostazioni } from '../db';
 import type { Appuntamento, Cliente, FaseApp, Servizio, Stato, TipoFase } from '../types';
-import { allineaPose, fasceSalone, orarioEsteso, impegniDa, nelleFasce, primoSlot, trovaSlot, turnoOperatore, verifica, type Slot } from '../lib/slots';
+import { allineaPose, fasceSalone, orarioEsteso, impegniDa, nelleFasce, primoSlot, RIDUZIONE_MAX, trovaSlot, trovaSlotRidotti, turnoOperatore, verifica, type Slot, type SlotRidotto } from '../lib/slots';
 import { dataLunga, dataNum, hm, minuti, oggi, oraMinuti, piuGiorni } from '../lib/tempo';
 import { normalizzaTelefono, trovaDoppione } from '../lib/contatti';
 import { inviaWhatsApp } from '../lib/whatsapp';
@@ -35,6 +35,10 @@ interface Bozza {
   staffId: number | null;
   competenza?: string;
   daStorico?: boolean;
+  /** la fase si può accorciare per trovare posto */
+  ottimizzabile?: boolean;
+  /** durata prima dell'accorciamento (solo se è stata accorciata scegliendo un orario ottimizzato) */
+  base?: number;
 }
 
 const STATI: [Stato, string][] = [
@@ -111,6 +115,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
             variabile: def?.variabile ?? true,
             min: def?.min,
             max: def?.max,
+            ottimizzabile: def?.ottimizzabile,
           };
         }),
       );
@@ -138,6 +143,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
         staffId: staff,
         competenza: f.competenza,
         daStorico: precedente != null && precedente !== f.durata,
+        ottimizzabile: f.ottimizzabile,
       };
     });
   }
@@ -201,7 +207,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   }
 
   const cambiaDurata =(i: number, delta: number) =>
-    setBozza(bozza.map((b, j) => (j === i ? { ...b, durata: Math.max(5, b.durata + delta), daStorico: false } : b)));
+    setBozza(bozza.map((b, j) => (j === i ? { ...b, durata: Math.max(5, b.durata + delta), daStorico: false, base: undefined } : b)));
 
   // fasce orarie scelte (nessuna = tutto il giorno)
   const fasceOrarie = imp.fasceOrarie ?? [];
@@ -210,17 +216,30 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   const cambiaFascia = (nome: string) =>
     setFasceScelte(fasceScelte.includes(nome) ? fasceScelte.filter((n) => n !== nome) : [...fasceScelte, nome]);
 
-  function slotDelGiorno(g: string, appuntamenti: Appuntamento[]): Slot[] {
+  // orari in più accorciando le fasi ottimizzabili (al massimo RIDUZIONE_MAX minuti in tutto)
+  const [ottimizza, setOttimizza] = useState(true);
+  const haOttimizzabili = bozza.some((b) => b.ottimizzabile);
+  const parametriSlot = (g: string, appuntamenti: Appuntamento[]) => {
     const salone = fasceSalone(g, imp.settimana, eccezioni);
-    return trovaSlot({
-      fasi: bozza,
+    return {
       salone: orarioEsteso(g, salone, attivi),
       operatori: attivi.map((o) => ({ id: o.id!, turno: turnoOperatore(o, g, salone), competenze: o.competenze })),
       impegni: impegniDa(appuntamenti, id),
       passo: imp.passo,
       nonPrimaDi: g === oggi() ? oraMinuti() : 0,
       ancheSenzaSkill: tutti,
-    }).filter((s) => (!filtroOp || s.staff.includes(filtroOp)) && nelleFasce(s.inizio, fasceAttive));
+    };
+  };
+  const passaFiltri = (s: Slot) => (!filtroOp || s.staff.includes(filtroOp)) && nelleFasce(s.inizio, fasceAttive);
+
+  function slotDelGiorno(g: string, appuntamenti: Appuntamento[]): Slot[] {
+    return trovaSlot({ fasi: bozza, ...parametriSlot(g, appuntamenti) }).filter(passaFiltri);
+  }
+  /** orari che si liberano solo accorciando: le riduzioni partono sempre dalle durate di partenza */
+  function slotRidottiDelGiorno(g: string, appuntamenti: Appuntamento[], normali: Slot[]): SlotRidotto[] {
+    if (!ottimizza || !haOttimizzabili) return [];
+    const fasi = bozza.map((b) => ({ ...b, durata: b.base ?? b.durata }));
+    return trovaSlotRidotti({ fasi, ...parametriSlot(g, appuntamenti) }, normali).filter(passaFiltri);
   }
 
   const salone = fasceSalone(data, imp.settimana, eccezioni);
@@ -228,6 +247,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   // la striscia parte da oggi; se la data scelta è fuori, la tiene vicino al centro
   const inizioStriscia = data >= oggi() && data <= piuGiorni(oggi(), 20) ? oggi() : piuGiorni(data, -3);
   const slot = bozza.length ? slotDelGiorno(data, delGiorno) : [];
+  const ridotti = bozza.length ? slotRidottiDelGiorno(data, delGiorno, slot) : [];
 
   /**
    * Primo appuntamento libero nelle fasce scelte: cerca sempre da oggi (anche prima del giorno mostrato),
@@ -242,7 +262,12 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
     const futuri = await db.appuntamenti.where('data').between(da, piuGiorni(da, 60), true, true).toArray();
     for (let i = 0; i <= 60; i++) {
       const g = piuGiorni(da, i);
-      const primo = primoSlot(slotDelGiorno(g, futuri.filter((a) => a.data === g)));
+      const delG = futuri.filter((a) => a.data === g);
+      const normali = slotDelGiorno(g, delG);
+      // un orario accorciato vince solo se è prima del primo orario normale dello stesso giorno
+      const primoN = primoSlot(normali);
+      const primoR = primoSlot(slotRidottiDelGiorno(g, delG, normali));
+      const primo = primoR && (!primoN || primoR.inizio < primoN.inizio) ? primoR : primoN;
       if (primo) {
         setData(g);
         scegliSlot(primo);
@@ -254,17 +279,35 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
     );
   }
 
-  function scegliSlot(s: Slot) {
+  function scegliSlot(s: Slot | SlotRidotto) {
     setInizio(s.inizio);
-    setBozza(bozza.map((b, i) => ({ ...b, staffId: s.staff[i] })));
+    const durate = 'durate' in s ? s.durate : null;
+    setBozza(
+      bozza.map((b, i) => {
+        if (!durate) return { ...b, staffId: s.staff[i] };
+        const base = b.base ?? b.durata;
+        return { ...b, staffId: s.staff[i], durata: durate[i], base: durate[i] !== base ? base : undefined };
+      }),
+    );
   }
-  const sceltoSlot = (s: Slot) =>
-    inizio === s.inizio && bozza.every((b, i) => b.tipo !== 'lavoro' || b.staffId === s.staff[i]);
+  const sceltoSlot = (s: Slot | SlotRidotto) =>
+    inizio === s.inizio &&
+    bozza.every((b, i) => b.tipo !== 'lavoro' || b.staffId === s.staff[i]) &&
+    (!('durate' in s) || bozza.every((b, i) => b.durata === s.durate[i]));
+  /** quali fasi vengono accorciate e di quanto, es. "Piega −10′" */
+  const tagliDi = (s: SlotRidotto) =>
+    bozza
+      .map((b, i) => ({ b, meno: (b.base ?? b.durata) - s.durate[i] }))
+      .filter((x) => x.meno > 0)
+      .map((x) => `${x.b.nome} −${x.meno}′`)
+      .join(', ');
 
   // slot raggruppati per operatore, o per squadra quando le fasi vanno a operatori diversi
   const nomeOp = (sid: number | null) => operatori.find((o) => o.id === sid)?.nome ?? '?';
-  const gruppi = new Map<string, { chiave: string; etichetta: string; colori: string[]; misto: boolean; haSkill: boolean; lista: Slot[] }>();
-  for (const s of slot) {
+  type Gruppo = { chiave: string; etichetta: string; colori: string[]; misto: boolean; haSkill: boolean; lista: (Slot | SlotRidotto)[] };
+  const raggruppa = (elenco: (Slot | SlotRidotto)[]) => {
+  const gruppi = new Map<string, Gruppo>();
+  for (const s of elenco) {
     const chiave = s.staff.join('-');
     let g = gruppi.get(chiave);
     if (!g) {
@@ -288,9 +331,13 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
     }
     g.lista.push(s);
   }
-  const singoli = [...gruppi.values()].filter((g) => !g.misto);
-  const squadre = [...gruppi.values()].filter((g) => g.misto);
-  const rigaGruppo = (g: (typeof singoli)[number]) => (
+  return [...gruppi.values()];
+  };
+  const tuttiGruppi = raggruppa(slot);
+  const singoli = tuttiGruppi.filter((g) => !g.misto);
+  const squadre = tuttiGruppi.filter((g) => g.misto);
+  const gruppiRidotti = raggruppa(ridotti);
+  const rigaGruppo = (g: Gruppo) => (
     <div className="slot-op" key={g.chiave}>
       <div className="riga a-capo">
         {g.colori.map((c, i) => (
@@ -300,11 +347,22 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
         {!g.haSkill && <span className="etichetta gialla">senza skill</span>}
       </div>
       <div className="chips">
-        {g.lista.map((s) => (
-          <button key={s.inizio} className={`chip ora${sceltoSlot(s) ? ' scelto' : ''}`} onClick={() => scegliSlot(s)}>
-            {hm(s.inizio)}
-          </button>
-        ))}
+        {g.lista.map((s) =>
+          'durate' in s ? (
+            <button
+              key={s.inizio}
+              className={`chip ora ridotto${sceltoSlot(s) ? ' scelto' : ''}`}
+              title={`Accorciando: ${tagliDi(s)}`}
+              onClick={() => scegliSlot(s)}
+            >
+              {hm(s.inizio)} <small>−{s.riduzione}′</small>
+            </button>
+          ) : (
+            <button key={s.inizio} className={`chip ora${sceltoSlot(s) ? ' scelto' : ''}`} onClick={() => scegliSlot(s)}>
+              {hm(s.inizio)}
+            </button>
+          ),
+        )}
       </div>
     </div>
   );
@@ -613,7 +671,19 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                           {b.servizio} · {b.tipo === 'posa' ? 'posa, operatore libero' : b.competenza ? `skill ${b.competenza}` : 'lavoro'}
                           {b.variabile && b.min != null && b.max != null && ` · standard ${b.min}–${b.max}′`}
                           {b.daStorico && ' · come ultima visita'}
+                          {b.ottimizzabile && b.base == null && ' · ottimizzabile ⇣'}
                         </div>
+                        {b.base != null && b.base !== b.durata && (
+                          <div className="accorciata">
+                            ⇣ accorciata di {b.base - b.durata}′ (era {b.base}′){' '}
+                            <button
+                              className="piccolo"
+                              onClick={() => setBozza(bozza.map((x, j) => (j === i ? { ...x, durata: x.base!, base: undefined } : x)))}
+                            >
+                              ↺ Ripristina
+                            </button>
+                          </div>
+                        )}
                       </div>
                       {b.variabile ? (
                         <div className="stepper">
@@ -667,6 +737,12 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                 <input type="checkbox" checked={tutti} onChange={(e) => setTutti(e.target.checked)} />
                 anche chi non ha la skill
               </label>
+              {haOttimizzabili && (
+                <label className="spunta" title="Propone anche orari che si liberano accorciando le fasi ottimizzabili">
+                  <input type="checkbox" checked={ottimizza} onChange={(e) => setOttimizza(e.target.checked)} />
+                  accorcia le fasi ottimizzabili (max {RIDUZIONE_MAX}′)
+                </label>
+              )}
               <button className="primario piccolo" disabled={!bozza.length} onClick={primoDisponibile}>
                 Primo disponibile{usaDal ? ` dal ${dataNum(dal > oggi() ? dal : oggi())}` : ''}
                 {fasceAttive.length ? ' nelle fasce' : ''}
@@ -703,18 +779,28 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
               <p className="tenue">Scegli almeno un servizio per vedere gli orari liberi.</p>
             ) : !orarioEsteso(data, salone, attivi).length ? (
               <p className="avviso">Il salone è chiuso in questa data.</p>
-            ) : !slot.length ? (
+            ) : !slot.length && !ridotti.length ? (
               <p className="avviso">
                 {fasceAttive.length ? 'Nessuno slot libero in questo giorno nelle fasce scelte.' : 'Nessuno slot libero in questo giorno.'}
                 {!tutti && ' Prova ad attivare "anche chi non ha la skill".'}
               </p>
             ) : (
               <>
+                {!slot.length && <p className="avviso">Nessun orario libero con le durate standard: ecco quelli accorciando le fasi ottimizzabili.</p>}
                 {singoli.map(rigaGruppo)}
                 {squadre.length > 0 && (
                   <details className="squadre" open={!singoli.length}>
                     <summary>Dividendo il lavoro tra più operatori ({squadre.length})</summary>
                     {squadre.map(rigaGruppo)}
+                  </details>
+                )}
+                {ridotti.length > 0 && (
+                  <details className="squadre ridotti" open>
+                    <summary>
+                      ⇣ Accorciando le fasi ottimizzabili (max {RIDUZIONE_MAX}′): {ridotti.length} {ridotti.length === 1 ? 'orario' : 'orari'} in più
+                    </summary>
+                    <p className="tenue">Accanto all'orario c'è quanto si accorcia l'appuntamento; tieni il dito o il mouse sull'orario per vedere quali fasi.</p>
+                    {gruppiRidotti.map(rigaGruppo)}
                   </details>
                 )}
               </>

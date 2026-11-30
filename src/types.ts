@@ -18,6 +18,8 @@ export interface Fase {
   max?: number;
   /** skill richiesta all'operatore per questa fase (es. "Taglio", "Piega"). Vuota = chiunque. */
   competenza?: string;
+  /** si può accorciare (in tutto al massimo 15 minuti per appuntamento) per trovare un posto libero */
+  ottimizzabile?: boolean;
 }
 
 /** Anagrafica delle skill: le fasi ne richiedono una, gli operatori ne possiedono alcune. */

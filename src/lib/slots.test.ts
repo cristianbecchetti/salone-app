@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Appuntamento, Fascia, Operatore } from '../types';
 import {
+  riduzioniPossibili,
+  trovaSlotRidotti,
   daAssegnare,
   orarioEsteso,
   unisci,
@@ -340,5 +342,36 @@ describe('appuntamenti da assegnare', () => {
     expect(daAssegnare(a([fase(9)]), ops)).toBe(true);
     expect(daAssegnare(a([fase(9)]), [])).toBe(false);
     expect(daAssegnare(a([fase(null)], 'annullato'), ops)).toBe(false);
+  });
+});
+
+describe('fasi ottimizzabili', () => {
+  it('riduzioni a passi di 5 minuti, al massimo 15 in tutto, senza scendere sotto il minimo', () => {
+    const r = riduzioniPossibili([
+      { durata: 30, ottimizzabile: true },
+      { durata: 30 },
+      { durata: 20, ottimizzabile: true, min: 15 },
+    ]);
+    expect(80 - r[0].reduce((t, x) => t + x, 0)).toBe(5); // prima la riduzione più piccola
+    expect(r.every((d) => 80 - d.reduce((t, x) => t + x, 0) <= 15)).toBe(true);
+    expect(r.every((d) => d[1] === 30 && d[2] >= 15)).toBe(true);
+    expect(r).toHaveLength(6); // 5, 10, 15 sulla prima; 5 sulla terza; 5+5, 10+5
+    expect(riduzioniPossibili([{ durata: 30 }])).toEqual([]);
+  });
+
+  it("propone l'orario che si libera solo accorciando, con la riduzione più piccola", () => {
+    // salone 9-12, operatore occupato dalle 10:00: un taglio da 60' non ci sta prima, accorciato a 50' sì alle 9:10
+    const base = {
+      salone: [{ da: h(9), a: h(12) }],
+      operatori: [{ id: 1, turno: [{ da: h(9), a: h(12) }], competenze: [] }],
+      impegni: [{ staffId: 1, da: h(10), a: h(12) }],
+      passo: 10,
+    };
+    const fasi = [{ tipo: 'lavoro' as const, durata: 60, ottimizzabile: true }];
+    const normali = trovaSlot({ ...base, fasi });
+    expect(normali.map((s) => s.inizio)).toEqual([h(9)]);
+    const ridotti = trovaSlotRidotti({ ...base, fasi }, normali);
+    // alle 9:20 anche accorciato di 15' (45') finirebbe alle 10:05: non ci sta
+    expect(ridotti.map((s) => [s.inizio, s.riduzione, s.durate[0]])).toEqual([[h(9, 10), 10, 50]]);
   });
 });

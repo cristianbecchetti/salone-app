@@ -295,3 +295,68 @@ export function fasiDaAssegnare<T extends { tipo: TipoFase; durata: number; staf
 /** Appuntamento ancora da svolgere (prenotato) con almeno una fase di lavoro senza operatore. */
 export const daAssegnare = (a: Appuntamento, operatori: { id?: number }[]) =>
   a.stato === 'prenotato' && fasiDaAssegnare(a.fasi, operatori).length > 0;
+
+/** Massima riduzione complessiva delle fasi ottimizzabili per trovare posto (minuti). */
+export const RIDUZIONE_MAX = 15;
+
+export interface FaseRiducibile {
+  durata: number;
+  ottimizzabile?: boolean;
+  /** durata minima ammessa (fasi a durata variabile) */
+  min?: number;
+}
+
+/**
+ * Tutti i modi di accorciare le fasi ottimizzabili a passi di 5 minuti, dal più piccolo al più grande,
+ * senza superare `massimo` in tutto e senza scendere sotto il minimo della fase (o sotto 5 minuti).
+ * Ogni elemento è il vettore delle durate (stesso ordine delle fasi).
+ */
+export function riduzioniPossibili(fasi: FaseRiducibile[], massimo = RIDUZIONE_MAX, passo = 5): number[][] {
+  const idx = fasi.map((f, i) => (f.ottimizzabile ? i : -1)).filter((i) => i >= 0);
+  const limite = idx.map((i) => Math.max(0, Math.floor((fasi[i].durata - Math.max(5, fasi[i].min ?? 5)) / passo)));
+  const out: { durate: number[]; tot: number }[] = [];
+  const giro = (k: number, tagli: number[], tot: number) => {
+    if (k === idx.length) {
+      if (tot > 0) {
+        const durate = fasi.map((f) => f.durata);
+        idx.forEach((i, j) => (durate[i] -= tagli[j] * passo));
+        out.push({ durate, tot });
+      }
+      return;
+    }
+    for (let n = 0; n <= limite[k] && tot + n * passo <= massimo; n++) giro(k + 1, [...tagli, n], tot + n * passo);
+  };
+  giro(0, [], 0);
+  return out.sort((a, b) => a.tot - b.tot).map((x) => x.durate);
+}
+
+export interface SlotRidotto extends Slot {
+  /** durate accorciate di ogni fase, nello stesso ordine */
+  durate: number[];
+  /** minuti tolti in tutto */
+  riduzione: number;
+}
+
+/**
+ * Orari che si liberano solo accorciando le fasi ottimizzabili (al massimo `RIDUZIONE_MAX` minuti in tutto).
+ * Per ogni orario e operatore tiene la riduzione più piccola; esclude quelli già disponibili senza riduzioni.
+ */
+export function trovaSlotRidotti(
+  p: Omit<Parameters<typeof trovaSlot>[0], 'fasi'> & { fasi: (FaseRichiesta & FaseRiducibile)[] },
+  normali: Slot[],
+): SlotRidotto[] {
+  const chiave = (s: Slot) => `${s.inizio}|${s.staff.join('-')}`;
+  const visti = new Set(normali.map(chiave));
+  const totale = p.fasi.reduce((t, f) => t + f.durata, 0);
+  const out: SlotRidotto[] = [];
+  for (const durate of riduzioniPossibili(p.fasi)) {
+    const fasi = p.fasi.map((f, i) => ({ ...f, durata: durate[i] }));
+    for (const s of trovaSlot({ ...p, fasi })) {
+      const k = chiave(s);
+      if (visti.has(k)) continue;
+      visti.add(k);
+      out.push({ ...s, durate, riduzione: totale - durate.reduce((t, d) => t + d, 0) });
+    }
+  }
+  return out.sort((x, y) => x.inizio - y.inizio || x.riduzione - y.riduzione);
+}

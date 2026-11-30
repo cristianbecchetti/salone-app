@@ -54,7 +54,8 @@ export default function Servizi() {
       <p className="tenue">
         Ogni servizio è una sequenza di fasi, ognuna con la <b>skill</b> che richiede: così taglio e piega possono andare a operatori
         diversi. Durante una fase di <b>posa</b> l'operatore è libero per altri clienti. Le fasi a durata{' '}
-        <b>variabile</b> vengono confermate o ritoccate a ogni prenotazione.
+        <b>variabile</b> vengono confermate o ritoccate a ogni prenotazione. Le fasi <b>ottimizzabili</b> (⇣) si possono accorciare, in tutto
+        al massimo 15 minuti, per proporre orari che altrimenti non ci starebbero.
       </p>
       <div className="elenco">
         {servizi.map((x) => (
@@ -68,6 +69,7 @@ export default function Servizi() {
                   <span key={i} className={`etichetta ${f.tipo}`}>
                     {f.nome}
                     {f.competenza && f.competenza !== f.nome ? ` · ${f.competenza}` : ''} {f.variabile && f.min != null && f.max != null && f.min !== f.max ? `${f.min}–${f.max}′` : `${f.durata}′`}
+                    {f.ottimizzabile && <span title="Ottimizzabile: si può accorciare per trovare posto"> ⇣</span>}
                   </span>
                 ))}
               </span>
@@ -168,6 +170,10 @@ export default function Servizi() {
                     onChange={(e) => cambiaFase(i, { variabile: e.target.checked, min: f.min ?? f.durata, max: f.max ?? f.durata })}
                   />
                   varia in base al cliente
+                </label>
+                <label className="spunta" title="In prenotazione si propongono anche orari accorciando questa fase (in tutto al massimo 15 minuti)">
+                  <input type="checkbox" checked={!!f.ottimizzabile} onChange={(e) => cambiaFase(i, { ottimizzabile: e.target.checked })} />
+                  ottimizzabile (si può accorciare fino a 15′ per trovare posto)
                 </label>
                 {f.variabile && (
                   <span className="spunta">
