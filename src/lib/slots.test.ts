@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Appuntamento, Fascia, Operatore } from '../types';
 import {
+  togliServizio,
+  unisciFasiUguali,
   riduzioniPossibili,
   trovaSlotRidotti,
   daAssegnare,
@@ -373,5 +375,24 @@ describe('fasi ottimizzabili', () => {
     const ridotti = trovaSlotRidotti({ ...base, fasi }, normali);
     // alle 9:20 anche accorciato di 15' (45') finirebbe alle 10:05: non ci sta
     expect(ridotti.map((s) => [s.inizio, s.riduzione, s.durate[0]])).toEqual([[h(9, 10), 10, 50]]);
+  });
+});
+
+describe('fasi uguali tra più servizi', () => {
+  const f = (serviceId: number, nome: string, durata: number, tipo: 'lavoro' | 'posa' = 'lavoro'): { serviceId: number; servizio: string; nome: string; tipo: 'lavoro' | 'posa'; durata: number; ancheDi?: number[] } => ({ serviceId, servizio: `S${serviceId}`, nome, tipo, durata });
+  it('tiene una sola Piega, l’ultima, con la durata più lunga; le pose restano', () => {
+    const { fasi, unite } = unisciFasiUguali([f(1, 'Shampoo e taglio', 30), f(1, 'Piega', 30), f(2, 'Tonalizzante', 20), f(2, 'Posa', 15, 'posa'), f(2, ' piega ', 45), f(3, 'Posa', 20, 'posa')]);
+    expect(fasi.map((x) => `${x.serviceId}:${x.nome.trim()}:${x.durata}`)).toEqual(['1:Shampoo e taglio:30', '2:Tonalizzante:20', '2:Posa:15', '2:piega:45', '3:Posa:20']);
+    expect(fasi[3].ancheDi).toEqual([1]);
+    expect(unite).toEqual([' piega ']);
+  });
+  it('due fasi uguali dello stesso servizio non si toccano', () => {
+    expect(unisciFasiUguali([f(1, 'Piega', 30), f(1, 'Piega', 30)]).fasi).toHaveLength(2);
+  });
+  it('togliendo il servizio che ha tenuto la fase comune, la fase passa all’altro', () => {
+    const { fasi } = unisciFasiUguali([f(1, 'Taglio', 30), f(1, 'Piega', 30), f(2, 'Tonalizzante', 20), f(2, 'Piega', 45)]);
+    const resto = togliServizio(fasi, 2, (id) => `S${id}`);
+    expect(resto.map((x) => `${x.serviceId}:${x.servizio}:${x.nome}:${x.ancheDi ?? '-'}`)).toEqual(['1:S1:Taglio:-', '1:S1:Piega:-']);
+    expect(togliServizio(fasi, 1, (id) => `S${id}`).map((x) => `${x.serviceId}:${x.nome}:${x.ancheDi ?? '-'}`)).toEqual(['2:Tonalizzante:-', '2:Piega:-']);
   });
 });

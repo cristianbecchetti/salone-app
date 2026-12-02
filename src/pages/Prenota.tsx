@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, useImpostazioni } from '../db';
 import type { Appuntamento, Cliente, FaseApp, Servizio, Stato, TipoFase } from '../types';
-import { allineaPose, fasceSalone, orarioEsteso, impegniDa, nelleFasce, primoSlot, RIDUZIONE_MAX, trovaSlot, trovaSlotRidotti, turnoOperatore, verifica, type Slot, type SlotRidotto } from '../lib/slots';
+import { allineaPose, togliServizio, unisciFasiUguali, fasceSalone, orarioEsteso, impegniDa, nelleFasce, primoSlot, RIDUZIONE_MAX, trovaSlot, trovaSlotRidotti, turnoOperatore, verifica, type Slot, type SlotRidotto } from '../lib/slots';
 import { dataLunga, dataNum, hm, minuti, oggi, oraMinuti, piuGiorni } from '../lib/tempo';
 import { normalizzaTelefono, trovaDoppione } from '../lib/contatti';
 import { inviaWhatsApp } from '../lib/whatsapp';
@@ -39,6 +39,8 @@ interface Bozza {
   ottimizzabile?: boolean;
   /** durata prima dell'accorciamento (solo se è stata accorciata scegliendo un orario ottimizzato) */
   base?: number;
+  /** altri servizi scelti di cui questa fase fa le veci (fase con lo stesso nome, es. una sola Piega) */
+  ancheDi?: number[];
 }
 
 const STATI: [Stato, string][] = [
@@ -123,7 +125,17 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   }, [id]);
 
   const cliente = clienti.find((c) => c.id === clientId);
-  const serviceIds = [...new Set(bozza.map((b) => b.serviceId))];
+  const serviceIds = [...new Set(bozza.flatMap((b) => [b.serviceId, ...(b.ancheDi ?? [])]))];
+  // fasi con lo stesso nome in più servizi (es. due Piega): ne resta una; "Tieni entrambe" annulla
+  const [unione, setUnione] = useState<{ nomi: string[]; prima: Bozza[] } | null>(null);
+  const [nonUnire, setNonUnire] = useState<string[]>([]);
+  const nomeServizio = (sid: number) => servizi.find((x) => x.id === sid)?.nome ?? '';
+  /** imposta le fasi unendo quelle uguali tra servizi diversi, e ricorda cosa è stato unito */
+  function impostaFasi(fasi: Bozza[]) {
+    const r = unisciFasiUguali(fasi, nonUnire);
+    setBozza(r.fasi);
+    setUnione(r.unite.length ? { nomi: r.unite, prima: fasi } : null);
+  }
   const totale = bozza.reduce((s, b) => s + b.durata, 0);
   const attivi = operatori.filter((o) => o.attivo);
 
@@ -157,17 +169,20 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
       return s ? fasiDa(s) : [];
     });
     const perFase = pre.staff && pre.staff.length === fasi.length ? pre.staff : null;
-    setBozza(perFase ? fasi.map((f, i) => (f.tipo === 'lavoro' && perFase[i] != null ? { ...f, staffId: perFase[i] } : f)) : fasi);
+    impostaFasi(perFase ? fasi.map((f, i) => (f.tipo === 'lavoro' && perFase[i] != null ? { ...f, staffId: perFase[i] } : f)) : fasi);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [servizi.length]);
 
 
   function toggleServizio(s: Servizio) {
-    if (bozza.some((b) => b.serviceId === s.id)) setBozza(bozza.filter((b) => b.serviceId !== s.id));
-    else {
+    if (serviceIds.includes(s.id!)) {
+      // una fase in comune con un altro servizio scelto resta, passando a quel servizio
+      setBozza(togliServizio(bozza, s.id!, nomeServizio));
+      setUnione(null);
+    } else {
       // per le fasi variabili riparte dai tempi dell'ultima visita del cliente
       const ultima = passati.find((a) => a.fasi.some((f) => f.serviceId === s.id));
-      setBozza([...bozza, ...fasiDa(s, ultima)]);
+      impostaFasi([...bozza, ...fasiDa(s, ultima)]);
     }
   }
 
@@ -177,7 +192,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
       const s = servizi.find((x) => x.id === sid);
       return s ? fasiDa(s, a) : [];
     });
-    setBozza(nuove);
+    impostaFasi(nuove);
   }
 
   // fasi consecutive dello stesso servizio formano un gruppo, che si può spostare in blocco
@@ -634,8 +649,27 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                   Tempi <span className="tenue">· totale {minuti(totale)}</span>
                 </h4>
                 <p className="tenue">
-                  Con ✕ togli una fase che non serve (es. una piega doppia), con le frecce decidi cosa fare prima.
+                  Con ✕ togli una fase che non serve, con le frecce decidi cosa fare prima. Le fasi con lo stesso nome in più servizi (es. la
+                  Piega) si fanno una volta sola.
                 </p>
+                {unione && (
+                  <div className="nota riga a-capo">
+                    <span className="cresce">
+                      {unione.nomi.map((n) => `«${n.trim()}»`).join(', ')} {unione.nomi.length === 1 ? 'era' : 'erano'} in più servizi: tenuta una
+                      volta sola, con la durata più lunga.
+                    </span>
+                    <button
+                      className="piccolo"
+                      onClick={() => {
+                        setNonUnire([...nonUnire, ...unione.nomi]);
+                        setBozza(unione.prima);
+                        setUnione(null);
+                      }}
+                    >
+                      Tieni entrambe
+                    </button>
+                  </div>
+                )}
                 <div className="fasi-bozza">
                   {bozza.map((b, i) => (
                     <Fragment key={i}>
@@ -672,6 +706,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                           {b.variabile && b.min != null && b.max != null && ` · standard ${b.min}–${b.max}′`}
                           {b.daStorico && ' · come ultima visita'}
                           {b.ottimizzabile && b.base == null && ' · ottimizzabile ⇣'}
+                          {b.ancheDi?.length ? ` · vale anche per ${b.ancheDi.map(nomeServizio).join(', ')}` : ''}
                         </div>
                         {b.base != null && b.base !== b.durata && (
                           <div className="accorciata">

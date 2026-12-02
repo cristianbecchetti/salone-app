@@ -360,3 +360,63 @@ export function trovaSlotRidotti(
   }
   return out.sort((x, y) => x.inizio - y.inizio || x.riduzione - y.riduzione);
 }
+
+export interface FaseUnibile {
+  nome: string;
+  tipo: TipoFase;
+  durata: number;
+  serviceId: number;
+  /** altri servizi scelti di cui questa fase fa le veci (es. la Piega in comune) */
+  ancheDi?: number[];
+}
+
+const nomeFase = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Più servizi con una fase di lavoro dallo stesso nome (es. due "Piega"): ne resta una sola,
+ * l'ultima (di solito la finitura), con la durata più lunga delle due. Le pose non si uniscono.
+ * Restituisce anche i nomi delle fasi unite.
+ */
+export function unisciFasiUguali<T extends FaseUnibile>(fasi: T[], nonUnire: string[] = []): { fasi: T[]; unite: string[] } {
+  const escluse = new Set(nonUnire.map(nomeFase));
+  const out: (T | null)[] = fasi.map((f) => ({ ...f }));
+  const tenuta = new Map<string, number>();
+  const unite = new Set<string>();
+  for (let i = out.length - 1; i >= 0; i--) {
+    const f = out[i]!;
+    if (f.tipo !== 'lavoro') continue;
+    const k = nomeFase(f.nome);
+    if (escluse.has(k)) continue;
+    const j = tenuta.get(k);
+    if (j == null || out[j]!.serviceId === f.serviceId) {
+      if (j == null) tenuta.set(k, i);
+      continue;
+    }
+    const t = out[j]!;
+    t.durata = Math.max(t.durata, f.durata);
+    t.ancheDi = [...new Set([...(t.ancheDi ?? []), f.serviceId, ...(f.ancheDi ?? [])])].filter((id) => id !== t.serviceId);
+    unite.add(t.nome);
+    out[i] = null;
+  }
+  return { fasi: out.filter((f): f is T => f !== null), unite: [...unite] };
+}
+
+/**
+ * Toglie un servizio: spariscono le sue fasi, ma una fase in comune con un altro servizio ancora scelto
+ * resta e passa a quel servizio.
+ */
+export function togliServizio<T extends FaseUnibile & { servizio: string }>(fasi: T[], serviceId: number, nomeDi: (id: number) => string): T[] {
+  return fasi.flatMap((f) => {
+    const altri = (f.ancheDi ?? []).filter((id) => id !== serviceId);
+    if (f.serviceId !== serviceId) return [{ ...f, ancheDi: altri.length ? altri : undefined }];
+    if (!altri.length) return [];
+    const [nuovo, ...resto] = altri;
+    return [{ ...f, serviceId: nuovo, servizio: nomeDi(nuovo), ancheDi: resto.length ? resto : undefined }];
+  });
+}
