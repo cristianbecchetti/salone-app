@@ -4,10 +4,10 @@ import { SceltaOra } from './scelte';
 
 export const nomeCliente = (c?: Cliente) => (c ? `${c.nome} ${c.cognome}`.trim() : 'Cliente rimosso');
 
-export function Modale(p: { titolo: string; onChiudi: () => void; children: ReactNode; azioni?: ReactNode; largo?: boolean }) {
+export function Modale(p: { titolo: string; onChiudi: () => void; children: ReactNode; azioni?: ReactNode; largo?: boolean; classe?: string }) {
   return (
     <div className="velo" onClick={p.onChiudi}>
-      <div className={`modale${p.largo ? ' largo' : ''}`} role="dialog" aria-label={p.titolo} onClick={(e) => e.stopPropagation()}>
+      <div className={`modale${p.largo ? ' largo' : ''}${p.classe ? ` ${p.classe}` : ''}`} role="dialog" aria-label={p.titolo} onClick={(e) => e.stopPropagation()}>
         <header>
           <h2>{p.titolo}</h2>
           <button className="icona" onClick={p.onChiudi} aria-label="Chiudi">

@@ -502,3 +502,18 @@ button.blocca { margin-top: 0.75rem; color: var(--rosso); }
 .chip.ora.ridotto.scelto small { color: inherit; }
 .squadre.ridotti summary { color: #9a5b00; }
 .accorciata { font-size: 0.85rem; color: #9a5b00; margin-top: 0.125rem; }
+
+/* griglia del giorno (Agenda e finestra «Agenda del giorno» in prenotazione) */
+.griglia-giorno { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0.5rem; }
+.modale.agenda-giorno { width: min(90rem, 100%); height: calc(100vh - 2rem); height: calc(100dvh - 2rem); }
+.modale.agenda-giorno .corpo { display: flex; flex-direction: column; gap: 0.5rem; overflow: hidden; }
+.modale.agenda-giorno .corpo > p { margin: 0; }
+.modale.agenda-giorno .griglia-scroll { min-height: 12rem; }
+.modale.agenda-giorno footer .cresce { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
+.avviso-riga { color: #9a5b00; font-size: .9rem; }
+/* l'appuntamento che si sta prenotando: tratteggiato, non si trascina e lascia passare i tocchi sulla colonna */
+.blocco.anteprima {
+  pointer-events: none; z-index: 2; color: var(--accento); border: 2px dashed var(--accento); box-shadow: none; padding-left: 0.5rem;
+  background: repeating-linear-gradient(135deg, rgba(109, 59, 94, .16) 0 0.375rem, rgba(109, 59, 94, .06) 0.375rem 0.75rem);
+}
+.blocco.anteprima.posa { color: var(--accento); }

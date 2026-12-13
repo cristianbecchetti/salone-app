@@ -9,6 +9,7 @@ import { inviaWhatsApp } from '../lib/whatsapp';
 import { parametriAppuntamento, testoConferma } from '../lib/messaggi';
 import { Modale, Ora, Pallino, nomeCliente } from '../ui';
 import { SceltaData, SceltaOra, StrisciaGiorni, Telefono } from '../scelte';
+import GrigliaGiorno from '../GrigliaGiorno';
 
 export interface Pre {
   data?: string;
@@ -74,6 +75,8 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   const [tutti, setTutti] = useState(false);
   const [filtroOp, setFiltroOp] = useState(0);
   const [msg, setMsg] = useState('');
+  /** finestra «Agenda del giorno»: gli appuntamenti della data scelta, col nuovo in anteprima */
+  const [vediAgenda, setVediAgenda] = useState(false);
 
   const delGiorno = useLiveQuery(() => db.appuntamenti.where('data').equals(data).toArray(), [data]) ?? [];
   const storico =
@@ -523,6 +526,60 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
           </p>
         </Modale>
       )}
+      {vediAgenda && (
+        <Modale
+          titolo="Agenda del giorno"
+          classe="agenda-giorno"
+          onChiudi={() => setVediAgenda(false)}
+          azioni={
+            <>
+              <span className="cresce">
+                {inizio == null ? (
+                  <span className="tenue">Orario del nuovo appuntamento non ancora scelto.</span>
+                ) : (
+                  <span>
+                    {id ? 'Questo appuntamento' : 'Nuovo appuntamento'}: <strong>{hm(inizio)}</strong>
+                    {bozza.length > 0 && <> – <strong>{hm(inizio + totale)}</strong></>}
+                  </span>
+                )}
+                {avvisi.map((a) => (
+                  <span className="avviso-riga" key={a}>
+                    ⚠ {a}
+                  </span>
+                ))}
+              </span>
+              <button className="primario" onClick={() => setVediAgenda(false)}>
+                Torna alla prenotazione
+              </button>
+            </>
+          }
+        >
+          <div className="riga a-capo">
+            <button onClick={() => setData(piuGiorni(data, -1))} aria-label="Giorno precedente">
+              ‹
+            </button>
+            <SceltaData valore={data} onChange={setData} label="Data dell'appuntamento" chiuso={chiusoIl} />
+            <button onClick={() => setData(piuGiorni(data, 1))} aria-label="Giorno successivo">
+              ›
+            </button>
+            <strong className="capitalizza">{dataLunga(data)}</strong>
+          </div>
+          <p className="tenue">
+            {id ? "L'appuntamento che stai modificando" : 'Il nuovo appuntamento'} è <b>tratteggiato</b>. Tocca uno spazio vuoto per spostarlo a quell'ora e su quell'operatore.{' '}
+            <b>Trascina gli altri appuntamenti</b> (sul tablet: tieni premuto un attimo) per fare posto: lo spostamento si salva subito, con Annulla.
+          </p>
+          <GrigliaGiorno
+            giorno={data}
+            appuntamenti={delGiorno}
+            escludi={id}
+            anteprima={fasi.length ? { fasi, etichetta: `${id ? 'In modifica' : 'Nuovo'} · ${cliente ? nomeCliente(cliente) : 'cliente da scegliere'}` } : null}
+            onVuoto={(ora, staffId) => {
+              setInizio(ora);
+              if (staffId) setBozza(bozza.map((b) => (b.tipo === 'lavoro' ? { ...b, staffId } : b)));
+            }}
+          />
+        </Modale>
+      )}
       <header className="testata">
         <button onClick={() => onFine()}>← {indietro}</button>
         <h1>{id ? 'Modifica appuntamento' : 'Nuovo appuntamento'}</h1>
@@ -757,6 +814,10 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                 ›
               </button>
               <strong className="capitalizza">{dataLunga(data)}</strong>
+              <span className="spazio" />
+              <button className="piccolo" onClick={() => setVediAgenda(true)}>
+                📅 Agenda del giorno
+              </button>
             </div>
             <StrisciaGiorni valore={data} onChange={setData} da={inizioStriscia} chiuso={chiusoIl} />
             <div className="riga a-capo">
