@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, useImpostazioni } from '../db';
 import type { Rotta } from '../App';
@@ -38,7 +38,7 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
   const [importa, setImporta] = useState<DaImportare[] | null>(null);
   const [msg, setMsg] = useState('');
   /** possibile doppione; `telefono` = stesso numero di un altro cliente: si può salvare comunque */
-  const [doppio, setDoppio] = useState<{ testo: string; cliente: Cliente; telefono?: boolean } | null>(null);
+  const [doppio, setDoppio] = useState<{ testo: string; cliente: Cliente; telefono?: boolean; chiudi?: boolean } | null>(null);
   const [tab, setTab] = useState<'dati' | 'colori' | 'appuntamenti'>('dati');
   const [ricetta, setRicetta] = useState<SchedaColore | null>(null);
   const [mese, setMese] = useState(oggi().slice(0, 7));
@@ -122,8 +122,11 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
     setMsg(`${scelti.length} contatti importati.`);
   }
 
-  /** `stessoNumero` = l'operatore ha confermato che il numero può essere uguale a quello di un altro cliente */
-  async function salva(stessoNumero = false) {
+  /**
+   * Salva la scheda. `stessoNumero` = l'operatore ha confermato che il numero può essere uguale a quello di un altro cliente;
+   * `chiudi` = dopo il salvataggio chiude la scheda (altrimenti resta aperta, es. per passare alle schede colore).
+   */
+  async function salva(stessoNumero = false, chiudi = false) {
     if (!scheda || !(scheda.nome.trim() || scheda.cognome.trim())) return;
     // stesso numero di un altro cliente → avviso, si può salvare comunque (es. familiari);
     // stesso nome senza numero → è già in rubrica; omonimo con altro numero → conferma
@@ -133,6 +136,7 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
         testo: `Questo numero è già di ${nomeCliente(d.cliente)}. Se è un'altra persona con lo stesso telefono (es. un familiare) puoi salvare comunque.`,
         cliente: d.cliente,
         telefono: true,
+        chiudi,
       });
       return;
     }
@@ -147,14 +151,29 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
       )
     )
       return;
-    await db.clienti.put({
+    const salvato: Cliente = {
       ...scheda,
       nome: scheda.nome.trim(),
       cognome: scheda.cognome.trim(),
       telefono: normalizzaTelefono(scheda.telefono, imp.prefisso),
-    });
-    setScheda(null);
+    };
+    const id = await db.clienti.put(salvato);
+    setDoppio(null);
+    if (chiudi) {
+      setScheda(null);
+      return;
+    }
+    // la scheda resta aperta con i dati salvati (un cliente nuovo ora ha anche le schede colore e gli appuntamenti)
+    setScheda({ ...salvato, id });
+    setSalvato(true);
   }
+  // conferma "✓ Salvato" accanto ai pulsanti, per qualche secondo
+  const [salvatoOk, setSalvato] = useState(false);
+  useEffect(() => {
+    if (!salvatoOk) return;
+    const t = setTimeout(() => setSalvato(false), 2500);
+    return () => clearTimeout(t);
+  }, [salvatoOk]);
   async function elimina() {
     if (!scheda?.id) return;
     const n = visite.length;
@@ -229,8 +248,10 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
                 </a>
               )}
               {scheda.id && <button onClick={() => vai({ p: 'prenota', pre: { clientId: scheda.id } })}>Prenota</button>}
-              <button className="primario" onClick={() => salva()}>
-                Salva
+              {salvatoOk && <span className="etichetta verde">✓ Salvato</span>}
+              <button onClick={() => salva()}>Salva</button>
+              <button className="primario" onClick={() => salva(false, true)}>
+                Salva e chiudi
               </button>
             </>
           }
@@ -258,7 +279,7 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
                 Apri {nomeCliente(doppio.cliente)}
               </button>
               {doppio.telefono && (
-                <button className="piccolo primario" onClick={() => salva(true)}>
+                <button className="piccolo primario" onClick={() => salva(true, !!doppio.chiudi)}>
                   Salva comunque
                 </button>
               )}
