@@ -206,7 +206,8 @@ export default function GrigliaGiorno(p: {
     const f = pr.a.fasi[pr.i];
     let delta = Math.round((y - cimaColonne() - pr.yRel0) / PX / imp.passo) * imp.passo;
     delta = Math.max(-pr.a.inizio, Math.min(24 * 60 - pr.a.fine, delta));
-    const su = colonnaSotto(x) ?? f.staffId ?? 0;
+    // operatore bloccato: si può cambiare solo l'orario, la fase resta nella sua colonna
+    const su = f.bloccato ? (f.staffId ?? 0) : (colonnaSotto(x) ?? f.staffId ?? 0);
     meta.current = { su, delta };
     setFantasma({ x, y, testo, colore, su, inizio: f.inizio + delta, durata: f.durata });
   }
@@ -237,7 +238,7 @@ export default function GrigliaGiorno(p: {
     saltaClick.current = true;
     setTimeout(() => (saltaClick.current = false), 80);
     const { su, delta } = meta.current;
-    const dest = su === 0 ? null : su;
+    const dest = pr.a.fasi[pr.i].bloccato ? pr.a.fasi[pr.i].staffId : su === 0 ? null : su;
     if (delta || dest !== pr.a.fasi[pr.i].staffId) sposta(pr.a, pr.i, dest, delta);
   }
 
@@ -264,7 +265,8 @@ export default function GrigliaGiorno(p: {
               ['--c' as string]: colore,
               ['--k' as string]: coloreDi.get(x.clientId),
             }}
-            title={`${cliente(x)} · ${f.servizio} · ${f.nome} ${hm(f.inizio)}–${hm(f.inizio + f.durata)}${x.note?.trim() ? `
+            title={`${cliente(x)} · ${f.servizio} · ${f.nome} ${hm(f.inizio)}–${hm(f.inizio + f.durata)}${f.bloccato ? `
+🔒 Operatore bloccato: per cambiarlo apri l'appuntamento` : ''}${x.note?.trim() ? `
 Note: ${x.note.trim()}` : ''}`}
             onPointerEnter={(e) => e.pointerType === 'mouse' && setEvidenzia(x.clientId)}
             onPointerLeave={(e) => e.pointerType === 'mouse' && !presa.current && setEvidenzia(null)}
@@ -306,6 +308,11 @@ Note: ${x.note.trim()}` : ''}`}
               <i className="sigla" aria-hidden>
                 {sigla(c)}
               </i>
+              {f.bloccato && (
+                <i className="lucchetto-blocco" aria-label="Operatore bloccato">
+                  🔒
+                </i>
+              )}
               {/* subito dopo la sigla, così resta visibile anche nei blocchi stretti */}
               {x.note?.trim() && (
                 <i className="segno-note" aria-label="Appuntamento con note">

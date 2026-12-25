@@ -94,6 +94,8 @@ export interface FaseApp {
   durata: number;
   staffId: number | null;
   competenza?: string;
+  /** operatore bloccato su questa fase: in agenda non si trascina su un altro operatore */
+  bloccato?: boolean;
 }
 
 export type Stato = 'prenotato' | 'completato' | 'assente' | 'annullato';

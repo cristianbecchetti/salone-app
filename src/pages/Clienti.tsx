@@ -37,7 +37,8 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
   const [schedeFoto, setSchedeFoto] = useState<'tutti' | number | null>(null);
   const [importa, setImporta] = useState<DaImportare[] | null>(null);
   const [msg, setMsg] = useState('');
-  const [doppio, setDoppio] = useState<{ testo: string; cliente: Cliente } | null>(null);
+  /** possibile doppione; `telefono` = stesso numero di un altro cliente: si può salvare comunque */
+  const [doppio, setDoppio] = useState<{ testo: string; cliente: Cliente; telefono?: boolean } | null>(null);
   const [tab, setTab] = useState<'dati' | 'colori' | 'appuntamenti'>('dati');
   const [ricetta, setRicetta] = useState<SchedaColore | null>(null);
   const [mese, setMese] = useState(oggi().slice(0, 7));
@@ -121,22 +122,26 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
     setMsg(`${scelti.length} contatti importati.`);
   }
 
-  async function salva() {
+  /** `stessoNumero` = l'operatore ha confermato che il numero può essere uguale a quello di un altro cliente */
+  async function salva(stessoNumero = false) {
     if (!scheda || !(scheda.nome.trim() || scheda.cognome.trim())) return;
-    // niente doppioni: stesso numero, o stesso nome senza numero → bloccato; omonimo con altro numero → conferma
+    // stesso numero di un altro cliente → avviso, si può salvare comunque (es. familiari);
+    // stesso nome senza numero → è già in rubrica; omonimo con altro numero → conferma
     const d = trovaDoppione(scheda, clienti, imp.prefisso);
-    if (d && d.motivo !== 'omonimo') {
+    if (d?.motivo === 'telefono' && !stessoNumero) {
       setDoppio({
-        testo:
-          d.motivo === 'telefono'
-            ? `Questo numero è già di ${nomeCliente(d.cliente)}: il cliente è già in rubrica.`
-            : `${nomeCliente(d.cliente)} è già in rubrica.`,
+        testo: `Questo numero è già di ${nomeCliente(d.cliente)}. Se è un'altra persona con lo stesso telefono (es. un familiare) puoi salvare comunque.`,
         cliente: d.cliente,
+        telefono: true,
       });
       return;
     }
+    if (d?.motivo === 'nome') {
+      setDoppio({ testo: `${nomeCliente(d.cliente)} è già in rubrica.`, cliente: d.cliente });
+      return;
+    }
     if (
-      d &&
+      d?.motivo === 'omonimo' &&
       !confirm(
         `In rubrica c'è già ${nomeCliente(d.cliente)} con un altro numero (${d.cliente.telefono}).\nÈ un'altra persona con lo stesso nome? Salvare comunque?`,
       )
@@ -224,7 +229,7 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
                 </a>
               )}
               {scheda.id && <button onClick={() => vai({ p: 'prenota', pre: { clientId: scheda.id } })}>Prenota</button>}
-              <button className="primario" onClick={salva}>
+              <button className="primario" onClick={() => salva()}>
                 Salva
               </button>
             </>
@@ -252,6 +257,11 @@ export default function Clienti({ vai }: { vai: (r: Rotta) => void }) {
               <button className="piccolo" onClick={() => apri(doppio.cliente)}>
                 Apri {nomeCliente(doppio.cliente)}
               </button>
+              {doppio.telefono && (
+                <button className="piccolo primario" onClick={() => salva(true)}>
+                  Salva comunque
+                </button>
+              )}
             </div>
           )}
           {(tab === 'dati' || !scheda.id) && (

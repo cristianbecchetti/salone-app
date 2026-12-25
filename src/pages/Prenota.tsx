@@ -42,6 +42,8 @@ interface Bozza {
   base?: number;
   /** altri servizi scelti di cui questa fase fa le veci (fase con lo stesso nome, es. una sola Piega) */
   ancheDi?: number[];
+  /** operatore bloccato su questa fase: la ricerca degli orari lo tiene e in agenda non si sposta su altri */
+  bloccato?: boolean;
 }
 
 const STATI: [Stato, string][] = [
@@ -62,6 +64,8 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
   const [cerca, setCerca] = useState(pre?.cerca ?? '');
   const [nuovo, setNuovo] = useState<{ nome: string; cognome: string; telefono: string } | null>(null);
   const [doppio, setDoppio] = useState<Cliente | null>(null);
+  /** il doppione ha solo lo stesso numero: si può aggiungere comunque */
+  const [doppioTel, setDoppioTel] = useState(false);
   const [bozza, setBozza] = useState<Bozza[]>([]);
   const [data, setData] = useState(pre?.data ?? oggi());
   const [inizio, setInizio] = useState<number | null>(pre?.inizio ?? null);
@@ -116,6 +120,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
             tipo: f.tipo,
             durata: f.durata,
             staffId: f.staffId,
+            bloccato: f.bloccato,
             competenza: f.competenza ?? def?.competenza,
             variabile: def?.variabile ?? true,
             min: def?.min,
@@ -248,7 +253,11 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
       ancheSenzaSkill: tutti,
     };
   };
-  const passaFiltri = (s: Slot) => (!filtroOp || s.staff.includes(filtroOp)) && nelleFasce(s.inizio, fasceAttive);
+  const passaFiltri = (s: Slot) =>
+    (!filtroOp || s.staff.includes(filtroOp)) &&
+    nelleFasce(s.inizio, fasceAttive) &&
+    // fasi con l'operatore bloccato: solo orari con quell'operatore
+    bozza.every((b, i) => !b.bloccato || b.staffId == null || s.staff[i] === b.staffId);
 
   function slotDelGiorno(g: string, appuntamenti: Appuntamento[]): Slot[] {
     return trovaSlot({ fasi: bozza, ...parametriSlot(g, appuntamenti) }).filter(passaFiltri);
@@ -400,6 +409,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
         staffId: b.tipo === 'lavoro' ? b.staffId : null,
       };
       if (b.competenza) f.competenza = b.competenza;
+      if (b.bloccato && b.tipo === 'lavoro' && b.staffId != null) f.bloccato = true;
       c += b.durata;
       return f;
     });
@@ -418,15 +428,17 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
     : [];
   if (fasi.length && data < oggi() && stato === 'prenotato') avvisi.push('La data scelta è già passata.');
 
-  async function creaCliente() {
+  /** `stessoNumero` = confermato che il numero può essere uguale a quello di un altro cliente (es. familiari) */
+  async function creaCliente(stessoNumero = false) {
     if (!nuovo || !(nuovo.nome.trim() || nuovo.cognome.trim())) return;
     const d = trovaDoppione(nuovo, clienti, imp.prefisso);
-    if (d && d.motivo !== 'omonimo') {
+    if (d && (d.motivo === 'nome' || (d.motivo === 'telefono' && !stessoNumero))) {
       setDoppio(d.cliente);
+      setDoppioTel(d.motivo === 'telefono');
       return;
     }
     if (
-      d &&
+      d?.motivo === 'omonimo' &&
       !confirm(
         `In rubrica c'è già ${nomeCliente(d.cliente)} con un altro numero (${d.cliente.telefono}).\nÈ un'altra persona con lo stesso nome? Aggiungerla comunque?`,
       )
@@ -640,7 +652,16 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                 {doppio && (
                   <div className="avviso">
                     <p>
-                      <b>{nomeCliente(doppio)}</b> è già in rubrica{doppio.telefono ? ` (${doppio.telefono})` : ''}.
+                      {doppioTel ? (
+                        <>
+                          Il numero è già di <b>{nomeCliente(doppio)}</b>. Se è un'altra persona con lo stesso telefono (es. un familiare) puoi
+                          aggiungerla comunque.
+                        </>
+                      ) : (
+                        <>
+                          <b>{nomeCliente(doppio)}</b> è già in rubrica{doppio.telefono ? ` (${doppio.telefono})` : ''}.
+                        </>
+                      )}
                     </p>
                     <button
                       className="primario piccolo"
@@ -656,8 +677,8 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                   </div>
                 )}
                 <div className="riga">
-                  <button className="primario" onClick={creaCliente}>
-                    Aggiungi cliente
+                  <button className="primario" onClick={() => creaCliente(doppioTel && !!doppio)}>
+                    {doppioTel && doppio ? 'Aggiungi comunque' : 'Aggiungi cliente'}
                   </button>
                   <button
                     onClick={() => {
@@ -933,11 +954,32 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                         {f.tipo === 'posa' ? (
                           <span className="tenue">posa · operatore libero</span>
                         ) : (
+                          <span className="riga operatore-fase">
+                          <button
+                            className={`icona lucchetto${bozza[i].bloccato ? ' attivo' : ''}`}
+                            disabled={bozza[i].staffId == null}
+                            aria-pressed={!!bozza[i].bloccato}
+                            aria-label={bozza[i].bloccato ? `Sblocca l'operatore di ${f.nome}` : `Blocca l'operatore di ${f.nome}`}
+                            title={
+                              bozza[i].staffId == null
+                                ? "Scegli prima l'operatore"
+                                : bozza[i].bloccato
+                                  ? "Operatore bloccato: in agenda non si sposta su altri. Tocca per sbloccare"
+                                  : "Blocca l'operatore su questa fase"
+                            }
+                            onClick={() => setBozza(bozza.map((b, j) => (j === i ? { ...b, bloccato: !b.bloccato } : b)))}
+                          >
+                            {bozza[i].bloccato ? '🔒' : '🔓'}
+                          </button>
                           <select
                             aria-label={`Operatore per ${f.nome}`}
                             value={bozza[i].staffId ?? 0}
                             onChange={(e) =>
-                              setBozza(bozza.map((b, j) => (j === i ? { ...b, staffId: Number(e.target.value) || null } : b)))
+                              setBozza(
+                                bozza.map((b, j) =>
+                                  j === i ? { ...b, staffId: Number(e.target.value) || null, bloccato: Number(e.target.value) ? b.bloccato : false } : b,
+                                ),
+                              )
                             }
                           >
                             <option value={0}>— da assegnare —</option>
@@ -950,6 +992,7 @@ export default function Prenota({ id, pre, onFine, indietro = 'Agenda' }: { id?:
                                 </option>
                               ))}
                           </select>
+                          </span>
                         )}
                       </td>
                     </tr>
